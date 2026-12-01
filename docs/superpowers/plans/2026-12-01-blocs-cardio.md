@@ -94,6 +94,22 @@
 - [ ] **Step 3:** Manual check in a desktop and a 380 px window (`python3 -m http.server` + Playwright if available, else ask Hugo to test on the deployed preview): create each of the 4 types + Tabata + EMOM, save, reopen, values intact; empty effort shows the error.
 - [ ] **Step 4:** Commit `Blocs cardio : création côté coach (v571)`.
 
+### Task 4b: Guests (sans compte) keep cardio blocks
+
+Added 2026-12-01 at Hugo's request: people without an account must have the feature too.
+
+**Files:** Supabase migration `guest_cardio_rpcs`; modify `programmes.html` (guest branches of `addProgramExerciseFor` / `saveProgramExercises` / `addProgramExercisesBulk` / update path).
+
+**Consumes:** `cardio` on draft items (Task 3). **Produces:** RPCs `guest_add_program_exercise_cardio(p_token uuid, p_program_id uuid, p_exercise_id uuid, p_order_index int, p_sets int, p_reps text, p_rest_seconds int, p_notes text, p_day_label text, p_superset_group int, p_variant_id uuid, p_cardio jsonb) returns uuid` and `guest_update_program_exercise_cardio(p_token uuid, p_id uuid, p_exercise_id uuid, p_order_index int, p_sets int, p_reps text, p_rest_seconds int, p_day_label text, p_superset_group int, p_variant_id uuid, p_cardio jsonb) returns void` — same ownership checks and `security definer` / `search_path public` as the existing `_ext` versions, plus the `cardio` column. `guest_program_exercises` already returns `setof program_exercises`, so reads need nothing.
+
+- [ ] **Step 1:** Apply the migration (copy the `_ext` bodies, add `cardio`), `grant execute … to anon, authenticated` like the `_ext` functions.
+- [ ] **Step 2:** In the guest code paths, call the `_cardio` RPC when the item has `cardio`, the existing `_ext` RPC otherwise (normal exercises unchanged).
+- [ ] **Step 3:** Extend `tests/payloads.test.js`: every guest add/update call site that has an item with `cardio` reaches a `_cardio` RPC name. Run `node --test` → PASS.
+- [ ] **Step 4:** SQL check as controller: create a throwaway guest profile + program, call `guest_add_program_exercise_cardio` with a spec, then `guest_program_exercises` returns it with `cardio`; delete the throwaway rows.
+- [ ] **Step 5:** Commit `Blocs cardio : aussi pour les personnes sans compte (v571)`.
+
+Task 5 must log guest results through the existing guest set-logging RPC (`guest_log_set_t`, which takes `p_duration_seconds`) when there is no account.
+
 ### Task 5: Client chrono
 
 **Files:** Modify `cardio.js`, `programmes.html` (`renderSession`, `logSetFor` call site).

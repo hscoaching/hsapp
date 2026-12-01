@@ -24,6 +24,8 @@ pour tous »**, du débutant à l'athlète.
 - À la fin du bloc, une saisie légère : une valeur facultative (calories, ou
   temps pour la distance) et un ressenti en un clic.
 
+- Les personnes sans compte (invités) ont accès à tout : création des blocs et chrono (demande d'Hugo du 2026-12-01).
+
 ## Hors du chantier (non-objectifs)
 
 - Circuit enchaîné de plusieurs exercices différents (muscu + cardio mélangés) :

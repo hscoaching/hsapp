@@ -1,5 +1,5 @@
 /* © 2026 HS Coaching – Tous droits réservés. */
-/* Blocs cardio : logique pure (validation, description, chronologie, préréglages) + formulaire coach (openForm, navigateur seulement). */
+/* Blocs cardio : logique pure (validation, description, chronologie, préréglages, chrono) + formulaire coach (openForm) et chrono en séance (runBlock), navigateur seulement. */
 (function (root) {
   'use strict';
 
@@ -341,9 +341,289 @@
     return { close: close };
   }
 
+  /* ---------- Chrono en séance : logique pure (testée sous Node) ---------- */
+
+  /* Avance dans la chronologie à partir de la phase idx commencée à phaseStart (ms) jusqu'à now.
+     S'arrête sur une étape manuelle (secs null). Renvoie {idx, phaseStart, done, moved}. */
+  function advance(tl, idx, phaseStart, now) {
+    var moved = 0;
+    while (idx < tl.length && tl[idx].secs != null && now >= phaseStart + tl[idx].secs * 1000) {
+      phaseStart += tl[idx].secs * 1000; idx++; moved++;
+    }
+    return { idx: idx, phaseStart: phaseStart, done: idx >= tl.length, moved: moved };
+  }
+  function remainingMs(tl, idx, phaseStart, now) {
+    var s = tl[idx];
+    if (!s || s.secs == null) return null;
+    return Math.max(0, s.secs * 1000 - (now - phaseStart));
+  }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  /* mm:ss ; par défaut arrondi au-dessus (compte à rebours), up=true : arrondi en dessous (chrono qui monte). */
+  function clock(ms, up) {
+    var s = up ? Math.floor(ms / 1000) : Math.ceil(ms / 1000);
+    if (s < 0) s = 0;
+    return pad2(Math.floor(s / 60)) + ':' + pad2(s % 60);
+  }
+  function effWord(spec) { return spec.work_s > 30 ? 'effort' : 'sprint'; }
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  function target(spec) { return spec.type === 'dist' ? spec.distance_m + ' m' : spec.calories + ' calories'; }
+  function upNext(spec, tl, idx) {
+    var n = tl[idx + 1];
+    if (!n) return 'Fin du bloc';
+    var w;
+    if (n.kind === 'eff') {
+      if (spec.type === 'cont') w = fmtDur(spec.duration_s) + ' en continu';
+      else w = (n.rep === 1 && n.set > 1 ? 'série ' + n.set + '/' + spec.sets + ' · ' : '') + effWord(spec) + ' ' + n.rep + '/' + spec.reps;
+    } else if (n.kind === 'rec') w = 'récup ' + n.secs + ' s';
+    else if (n.kind === 'big') w = 'grosse récup ' + fmtDur(n.secs);
+    else if (n.kind === 'manual') w = 'série ' + n.set + '/' + spec.sets + ' · ' + target(spec);
+    else w = 'mise en route';
+    return 'Ensuite : ' + w;
+  }
+  function view(spec, tl, idx) {
+    var s = tl[idx], it = spec.intensity || '';
+    var head = s.kind === 'go' ? 'Échauffement' : spec.type === 'cont' ? 'En continu' : 'Série ' + s.set + '/' + spec.sets;
+    if (s.kind === 'go') return { mode: 'rest', head: head, word: 'Mise en route', sub: 'Accélère doucement' };
+    if (s.kind === 'rec') return { mode: 'rest', head: head, word: 'Récup', sub: 'Respire, relâche' };
+    if (s.kind === 'big') return { mode: 'rest', head: head, word: 'Grosse récup', sub: 'Bois, marche, respire' };
+    if (s.kind === 'manual') return { mode: 'manual', head: head, word: target(spec), sub: it };
+    if (spec.type === 'cont') return { mode: 'effort', head: head, word: "C'est parti", sub: it };
+    return { mode: 'effort', head: head, word: 'FONCE', sub: cap(effWord(spec)) + ' ' + s.rep + '/' + spec.reps + (it ? ' · ' + it : '') };
+  }
+  /* Une barre par effort : state done | cur | todo ; newSet = première répétition d'une série suivante. */
+  function segments(tl, idx) {
+    var out = [];
+    for (var i = 0; i < tl.length; i++) {
+      var s = tl[i];
+      if (s.kind !== 'eff' && s.kind !== 'manual') continue;
+      out.push({ state: i < idx ? 'done' : i === idx ? 'cur' : 'todo', newSet: s.kind === 'eff' && s.set > 1 && s.rep === 1 });
+    }
+    return out;
+  }
+  function endField(spec) {
+    if (spec.type === 'cont') return null;
+    return spec.type === 'dist' ? 'Temps total (min)' : 'Calories sur ton meilleur sprint';
+  }
+  function parseValue(v) {
+    var n = parseNum(v);
+    return n != null && isFinite(n) && n > 0 ? n : null;
+  }
+  /* Ce que la séance enregistre pour un bloc terminé : une série (sec, reps) + une ligne de note éventuelle. */
+  function logPlan(spec, res) {
+    res = res || {};
+    var v = res.value != null && res.value > 0 ? res.value : null, parts = [];
+    if (res.feel) parts.push(res.feel);
+    if (v != null && spec.type === 'int') parts.push('meilleur sprint ' + String(v).replace('.', ',') + ' cal');
+    if (v != null && spec.type === 'dist') parts.push('temps total ' + String(v).replace('.', ',') + ' min');
+    return {
+      sec: Math.max(1, Math.round(res.elapsed_s || 0)),
+      reps: spec.type === 'cal' && v != null ? Math.round(v) : null,
+      note: parts.length ? 'Bloc cardio : ' + parts.join(' · ') : null
+    };
+  }
+
+  /* ---------- Chrono en séance : interface (navigateur uniquement) ---------- */
+
+  var RUN_CSS = '.hcr-ov{position:fixed;top:0;right:0;bottom:0;left:0;z-index:9500;background:var(--bg,#0b0b0c);overflow-y:auto;-webkit-overflow-scrolling:touch}' +
+    '.hcr{min-height:100%;max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:14px;padding:calc(16px + env(safe-area-inset-top,0px)) 16px calc(16px + env(safe-area-inset-bottom,0px));color:var(--ink,#f5f5f5);font-family:inherit;box-sizing:border-box}' +
+    '.hcr *{box-sizing:border-box}' +
+    '.hcr-top{display:flex;justify-content:space-between;align-items:baseline;gap:12px}' +
+    '.hcr-mach{font-family:Cinzel,serif;text-transform:uppercase;font-size:20px;letter-spacing:.04em;line-height:1.1;font-weight:700}' +
+    '.hcr-head{font-size:15px;font-weight:600;color:var(--ink-muted,#9a9a9e);white-space:nowrap;font-variant-numeric:tabular-nums}' +
+    '.hcr-bars{display:flex;gap:4px}.hcr-bars i{flex:1;height:5px;background:var(--line,#2c2c30)}.hcr-bars i.d{background:var(--ink,#f5f5f5)}.hcr-bars i.c{background:#8a8a8e}.hcr-bars i.ns{margin-left:10px}' +
+    '.hcr-box{flex:1;min-height:300px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:22px 14px;border:1px solid var(--line,#2c2c30);background:0 0;color:var(--ink,#f5f5f5)}' +
+    '.hcr-box.eff{background:#fff;color:#000;border-color:#fff}' +
+    '.hcr-word{font-family:Cinzel,serif;text-transform:uppercase;font-weight:700;font-size:clamp(40px,14vw,88px);line-height:1;letter-spacing:.03em}' +
+    '.hcr-box.rest .hcr-word{font-size:clamp(28px,9vw,56px)}' +
+    '.hcr-box.man .hcr-word{text-transform:none}' +
+    '.hcr-time{font-size:clamp(84px,27vw,170px);font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em;margin:12px 0 10px}' +
+    '.hcr-sub{font-size:17px;font-weight:600;line-height:1.3;min-height:1.3em}.hcr-box.rest .hcr-sub{color:var(--ink-muted,#9a9a9e)}' +
+    '.hcr-done{display:none;margin-top:20px;width:100%;min-height:64px;background:#000;color:#fff;border:0;border-radius:0;font:inherit;font-weight:700;font-size:18px;letter-spacing:.1em;text-transform:uppercase;cursor:pointer}' +
+    '.hcr-box.man .hcr-done{display:block}' +
+    '.hcr-next{font-size:16px;color:var(--ink-muted,#9a9a9e);text-align:center;font-variant-numeric:tabular-nums}' +
+    '.hcr-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}' +
+    '.hcr button{-webkit-tap-highlight-color:transparent}' +
+    '.hcr-btns button,.hcr-feel button{min-height:58px;background:0 0;color:var(--ink,#f5f5f5);border:1px solid var(--ink,#f5f5f5);border-radius:0;font:inherit;font-weight:700;font-size:15px;letter-spacing:.1em;text-transform:uppercase;cursor:pointer}' +
+    '.hcr-quit{align-self:center;background:0 0;border:0;color:var(--ink-muted,#9a9a9e);min-height:44px;padding:0 18px;font:inherit;font-size:14px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}' +
+    '.hcr-end{justify-content:center}.hcr-end h2{font-family:Cinzel,serif;text-transform:uppercase;font-size:34px;letter-spacing:.04em;line-height:1.05;margin:0}' +
+    '.hcr-sum{color:var(--ink-muted,#9a9a9e);font-size:16px;font-variant-numeric:tabular-nums}' +
+    '.hcr-lb{display:block;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-muted,#9a9a9e);margin:10px 0 6px}' +
+    '.hcr input{width:100%;min-height:54px;background:var(--surface-2,#1f2024);color:var(--ink,#f5f5f5);border:1px solid var(--line,#2c2c30);border-radius:0;padding:0 14px;font:inherit;font-size:20px;font-variant-numeric:tabular-nums;-webkit-appearance:none;appearance:none}' +
+    '.hcr-feel{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.hcr-feel button{font-size:13px;letter-spacing:.06em;border-color:var(--line,#2c2c30)}' +
+    '.hcr-feel button.on{background:var(--ink,#f5f5f5);color:var(--bg,#0b0b0c);border-color:var(--ink,#f5f5f5)}' +
+    '.hcr-go{width:100%;min-height:60px;margin-top:10px;background:var(--ink,#f5f5f5);color:var(--bg,#0b0b0c);border:0;border-radius:0;font:inherit;font-weight:700;font-size:16px;letter-spacing:.1em;text-transform:uppercase;cursor:pointer}';
+
+  function noop() {}
+
+  /* opts : {machineName, onDone(result:{elapsed_s, value, feel}), onQuit()}. Le conteneur est vidé à la fin. */
+  function runBlock(container, spec, opts) {
+    opts = opts || {};
+    var doc = container.ownerDocument || root.document, win = doc.defaultView || root, nav = win.navigator || {};
+    if (!doc.getElementById('hcrCss')) {
+      var st = doc.createElement('style'); st.id = 'hcrCss'; st.textContent = RUN_CSS; doc.head.appendChild(st);
+    }
+    var tl = timeline(spec), idx = 0, phaseStart = Date.now();
+    var paused = false, pausedAt = 0, pausedWork = 0, workStart = tl[0].kind === 'go' ? null : phaseStart;
+    var ended = false, finished = false, timer = null, lock = null, audio = null, quitTimer = null, lastIdx = -1;
+
+    try { var AC = win.AudioContext || win.webkitAudioContext; if (AC) audio = new AC(); } catch (e) { audio = null; }
+    function beep() {
+      try {
+        if (audio) {
+          if (audio.state === 'suspended' && audio.resume) audio.resume().catch(noop);
+          var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+          o.type = 'sine'; o.frequency.value = 880; g.gain.value = 0.25;
+          o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t + 0.15);
+        }
+      } catch (e) {}
+      try { if (typeof nav.vibrate === 'function') nav.vibrate(200); } catch (e) {}
+    }
+    function wake() {
+      try {
+        if (lock || !nav.wakeLock || typeof nav.wakeLock.request !== 'function') return;
+        nav.wakeLock.request('screen').then(function (l) {
+          if (ended || finished) { try { l.release().catch(noop); } catch (e) {} return; }
+          lock = l;
+          try { l.addEventListener('release', function () { if (lock === l) lock = null; }); } catch (e) {}
+        }, noop);
+      } catch (e) {}
+    }
+    function unwake() { var l = lock; lock = null; try { if (l) l.release().catch(noop); } catch (e) {} }
+
+    container.innerHTML = '<div class="hcr" role="dialog" aria-modal="true" aria-label="Chrono du bloc cardio">' +
+      '<div class="hcr-top"><span class="hcr-mach">' + esc(opts.machineName || 'Cardio') + '</span><span class="hcr-head"></span></div>' +
+      '<div class="hcr-bars" aria-hidden="true"></div>' +
+      '<div class="hcr-box" aria-live="polite"><div class="hcr-word"></div><div class="hcr-time" role="timer"></div><div class="hcr-sub"></div>' +
+      '<button type="button" class="hcr-done" data-a="done">Série faite</button></div>' +
+      '<div class="hcr-next"></div>' +
+      '<div class="hcr-btns"><button type="button" data-a="pause">Pause</button><button type="button" data-a="skip">Passer</button></div>' +
+      '<button type="button" class="hcr-quit" data-a="quit">Quitter</button></div>';
+    var q = function (s) { return container.querySelector(s); };
+    var el = { head: q('.hcr-head'), bars: q('.hcr-bars'), box: q('.hcr-box'), word: q('.hcr-word'), time: q('.hcr-time'), sub: q('.hcr-sub'), next: q('.hcr-next'), pause: q('[data-a=pause]'), quit: q('[data-a=quit]') };
+
+    function render(now) {
+      if (ended || finished) return;
+      var v = view(spec, tl, idx), t = paused ? pausedAt : now;
+      if (idx !== lastIdx) {
+        lastIdx = idx;
+        el.head.textContent = v.head;
+        el.box.className = 'hcr-box ' + (v.mode === 'rest' ? 'rest' : v.mode === 'manual' ? 'eff man' : 'eff');
+        el.word.textContent = v.word;
+        el.next.textContent = upNext(spec, tl, idx);
+        el.bars.innerHTML = segments(tl, idx).map(function (s) {
+          return '<i class="' + (s.state === 'done' ? 'd' : s.state === 'cur' ? 'c' : '') + (s.newSet ? ' ns' : '') + '"></i>';
+        }).join('');
+      }
+      el.sub.textContent = paused ? 'En pause' : v.sub;
+      var rem = remainingMs(tl, idx, phaseStart, t);
+      el.time.textContent = rem == null ? clock(t - phaseStart, true) : clock(rem);
+      el.pause.textContent = paused ? 'Reprendre' : 'Pause';
+    }
+    function settlePause(now) {
+      if (!paused) return 0;
+      var d = Math.max(0, now - pausedAt);
+      if (workStart !== null) pausedWork += d;
+      pausedAt = now;
+      return d;
+    }
+    function tick() {
+      if (ended || finished) return;
+      var now = Date.now();
+      if (!paused) {
+        var wasGo = idx === 0 && tl[0].kind === 'go', goStart = phaseStart;
+        var r = advance(tl, idx, phaseStart, now);
+        if (r.moved) {
+          if (wasGo && workStart === null) workStart = goStart + tl[0].secs * 1000;
+          idx = r.idx; phaseStart = r.phaseStart;
+          beep();
+          if (r.done) return finish(r.phaseStart);
+        }
+      }
+      render(now);
+    }
+    function next() {
+      var now = Date.now();
+      settlePause(now);
+      if (tl[idx] && tl[idx].kind === 'manual') paused = false;
+      if (idx === 0 && tl[0].kind === 'go' && workStart === null) workStart = now;
+      idx++; phaseStart = now;
+      beep();
+      if (idx >= tl.length) return finish(now);
+      render(now);
+    }
+    function togglePause() {
+      var now = Date.now();
+      if (paused) { phaseStart += settlePause(now); paused = false; tick(); }
+      else { tick(); if (finished || ended) return; paused = true; pausedAt = now; render(now); }
+    }
+    function stopTimers() {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (quitTimer) { clearTimeout(quitTimer); quitTimer = null; }
+      doc.removeEventListener('visibilitychange', onVis);
+      unwake();
+    }
+    function cleanup() {
+      ended = true;
+      stopTimers();
+      try { if (audio && audio.close) audio.close().catch(noop); } catch (e) {}
+      container.innerHTML = '';
+    }
+    function finish(endT) {
+      finished = true;
+      stopTimers();
+      var elapsed = workStart === null ? 0 : Math.max(0, Math.round((endT - workStart - pausedWork) / 1000));
+      var label = endField(spec), feel = null;
+      container.innerHTML = '<div class="hcr hcr-end" role="dialog" aria-modal="true" aria-labelledby="hcrEndT">' +
+        '<div><h2 id="hcrEndT">Bloc terminé</h2><div class="hcr-sum">' + esc(opts.machineName || '') + (opts.machineName ? ' · ' : '') + 'Durée ' + clock(elapsed * 1000, true) + '</div></div>' +
+        (label ? '<div><label class="hcr-lb" for="hcrVal">' + label + ' <span style="text-transform:none;letter-spacing:0;font-weight:400">(facultatif)</span></label>' +
+          '<input id="hcrVal" type="text" inputmode="decimal" autocomplete="off"></div>' : '') +
+        '<div><span class="hcr-lb">Ressenti</span><div class="hcr-feel">' +
+        ['Facile', 'Dur', 'À fond'].map(function (f) { return '<button type="button" data-f="' + f + '" aria-pressed="false">' + f + '</button>'; }).join('') +
+        '</div></div><button type="button" class="hcr-go" data-a="next">Bloc suivant</button></div>';
+      container.querySelector('.hcr-feel').addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('button') : null;
+        if (!b) return;
+        var f = b.getAttribute('data-f');
+        feel = feel === f ? null : f;
+        [].forEach.call(container.querySelectorAll('.hcr-feel button'), function (x) {
+          var on = x.getAttribute('data-f') === feel; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      });
+      container.querySelector('[data-a=next]').addEventListener('click', function () {
+        if (ended) return;
+        var inp = container.querySelector('#hcrVal');
+        var res = { elapsed_s: elapsed, value: inp ? parseValue(inp.value) : null, feel: feel };
+        cleanup();
+        if (opts.onDone) opts.onDone(res);
+      });
+    }
+    function onVis() {
+      if (doc.visibilityState === 'visible') { wake(); tick(); }
+    }
+    container.addEventListener('click', function (e) {
+      if (ended || finished) return;
+      var b = e.target.closest ? e.target.closest('button') : null;
+      var a = b && b.getAttribute('data-a');
+      if (a === 'pause') return togglePause();
+      if (a === 'skip' || a === 'done') return next();
+      if (a === 'quit') {
+        if (quitTimer) { cleanup(); if (opts.onQuit) opts.onQuit(); return; }
+        el.quit.textContent = 'Toucher encore pour quitter (rien ne sera enregistré)';
+        quitTimer = setTimeout(function () { quitTimer = null; if (!ended) el.quit.textContent = 'Quitter'; }, 3000);
+      }
+    });
+    doc.addEventListener('visibilitychange', onVis);
+    wake();
+    timer = setInterval(tick, 200);
+    render(phaseStart);
+    return { stop: cleanup, tick: tick };
+  }
+
   var api = {
     validate: validate, describe: describe, totalSeconds: totalSeconds, timeline: timeline, preset: preset, legacyFields: legacyFields,
-    formatDuration: fmtDur, formToSpec: formToSpec, specToForm: specToForm, presetMatches: presetMatches, machineList: machineList, openForm: openForm
+    formatDuration: fmtDur, formToSpec: formToSpec, specToForm: specToForm, presetMatches: presetMatches, machineList: machineList, openForm: openForm,
+    advance: advance, remainingMs: remainingMs, clock: clock, upNext: upNext, view: view, segments: segments,
+    endField: endField, parseValue: parseValue, logPlan: logPlan, runBlock: runBlock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.HSCardio = api;
 })(this);

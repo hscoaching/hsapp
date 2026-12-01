@@ -14,25 +14,45 @@
   }
   function num(v, d) { return v == null ? d : v; }
 
+  /* Plafonds : un bloc démesuré (ex. 100 000 répétitions) gèlerait l'onglet en construisant la chronologie. */
+  var MAX = { work_s: 3600, rest_s: 3600, reps: 100, sets: 20, set_rest_s: 3600, duration_s: 14400, distance_m: 50000, calories: 2000 };
+  var MAX_MSG = {
+    work_s: 'Le temps d\'effort ne peut pas dépasser 1 h.',
+    rest_s: 'Le temps de récup ne peut pas dépasser 1 h.',
+    reps: 'Le nombre de répétitions ne peut pas dépasser 100.',
+    sets: 'Le nombre de séries ne peut pas dépasser 20.',
+    set_rest_s: 'La récup entre les séries ne peut pas dépasser 1 h.',
+    duration_s: 'La durée ne peut pas dépasser 4 h.',
+    distance_m: 'La distance ne peut pas dépasser 50 km (50 000 m).',
+    calories: 'Le nombre de calories ne peut pas dépasser 2000.'
+  };
+
   function validate(spec) {
     if (!spec || typeof spec !== 'object') return 'Bloc cardio invalide.';
     if (TYPES.indexOf(spec.type) < 0) return 'Choisis un type de bloc cardio.';
     function pos(v, label) { return isInt(v) && v >= 1 ? null : label + ' doit être un nombre entier supérieur à 0.'; }
     function nonNeg(v, label) { return isInt(v) && v >= 0 ? null : label + ' doit être un nombre entier positif ou nul.'; }
+    function caps(keys) {
+      for (var i = 0; i < keys.length; i++) if (num(spec[keys[i]], 0) > MAX[keys[i]]) return MAX_MSG[keys[i]];
+      return null;
+    }
     var e;
     if (spec.type === 'int') {
       e = pos(spec.work_s, 'Le temps d\'effort') || nonNeg(num(spec.rest_s, 0), 'Le temps de récup') ||
         pos(spec.reps, 'Le nombre de répétitions') || pos(spec.sets, 'Le nombre de séries') ||
-        nonNeg(num(spec.set_rest_s, 0), 'La récup entre les séries');
+        nonNeg(num(spec.set_rest_s, 0), 'La récup entre les séries') ||
+        caps(['work_s', 'rest_s', 'reps', 'sets', 'set_rest_s']);
       if (e) return e;
       if (spec.preset === 'emom' && spec.work_s + num(spec.rest_s, 0) !== 60) return 'En EMOM, effort + récup doivent faire 60 s.';
       return null;
     }
-    if (spec.type === 'cont') return pos(spec.duration_s, 'La durée');
+    if (spec.type === 'cont') return pos(spec.duration_s, 'La durée') || caps(['duration_s']);
     if (spec.type === 'dist') {
-      return pos(spec.distance_m, 'La distance') || pos(spec.sets, 'Le nombre de séries') || nonNeg(num(spec.rest_s, 0), 'Le temps de récup');
+      return pos(spec.distance_m, 'La distance') || pos(spec.sets, 'Le nombre de séries') || nonNeg(num(spec.rest_s, 0), 'Le temps de récup') ||
+        caps(['distance_m', 'sets', 'rest_s']);
     }
-    return pos(spec.calories, 'Le nombre de calories') || pos(spec.sets, 'Le nombre de séries') || nonNeg(num(spec.rest_s, 0), 'Le temps de récup');
+    return pos(spec.calories, 'Le nombre de calories') || pos(spec.sets, 'Le nombre de séries') || nonNeg(num(spec.rest_s, 0), 'Le temps de récup') ||
+      caps(['calories', 'sets', 'rest_s']);
   }
 
   function describe(spec, machineName) {
@@ -208,7 +228,7 @@
     '.hc-types{display:grid;grid-template-columns:1fr 1fr;gap:8px}' +
     '.hc-types button,.hc-chip{min-height:46px;background:0 0;color:var(--ink,#f5f5f5);border:1px solid var(--line,#2c2c30);border-radius:0;font:inherit;font-weight:700;font-size:13px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}' +
     '.hc-types button.on,.hc-chip.on{background:var(--ink,#f5f5f5);color:var(--bg,#0b0b0c);border-color:var(--ink,#f5f5f5)}' +
-    '.hc-chips{display:flex;gap:8px;margin-top:14px}.hc-chip{flex:1;min-height:38px;font-size:12px}' +
+    '.hc-chips{display:flex;gap:8px}.hc-chip{flex:1;min-height:38px;font-size:12px}' +
     '.hc-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.hc-grid .wide{grid-column:1/-1}' +
     '.hc-in{position:relative}.hc-in input{padding-right:44px}.hc-in i{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-style:normal;color:var(--ink-muted,#9a9a9e);font-size:13px;pointer-events:none}' +
     '.hc-pv{border:1px solid var(--line,#2c2c30);padding:12px 14px;margin-top:18px}' +
@@ -246,7 +266,7 @@
       (machines.length ? machines.map(function (m) { return '<option value="' + esc(m.id) + '"' + (m.id === exId ? ' selected' : '') + '>' + esc(m.name) + '</option>'; }).join('')
         : '<option value="">Aucune machine cardio dans la bibliothèque</option>') + '</select>' +
       '<span class="hc-lb">Type de bloc</span><div class="hc-types">' +
-      TYPES.map(function (t) { return '<button type="button" data-t="' + t + '">' + TYPE_LABELS[t] + '</button>'; }).join('') + '</div>' +
+      TYPES.map(function (t) { return '<button type="button" data-t="' + t + '" aria-pressed="false">' + TYPE_LABELS[t] + '</button>'; }).join('') + '</div>' +
       '<div id="hcFields"></div>' +
       '<div class="hc-pv"><b>Ce que verra le client</b><p id="hcDesc"></p><small id="hcDur"></small></div>' +
       '<button type="button" class="hc-go" data-a="save">' + (ex ? 'Enregistrer' : 'Ajouter au programme') + '</button>' +
@@ -269,7 +289,7 @@
       if (!v.intensity) v.intensity = list[0];
       var h = '';
       if (type === 'int') {
-        h += '<div class="hc-chips"><button type="button" class="hc-chip" data-p="tabata">Tabata</button><button type="button" class="hc-chip" data-p="emom">EMOM</button></div>';
+        h += '<span class="hc-lb" id="hcPreLb">Préréglages</span><div class="hc-chips" role="group" aria-labelledby="hcPreLb"><button type="button" class="hc-chip" data-p="tabata" aria-pressed="false">Tabata</button><button type="button" class="hc-chip" data-p="emom" aria-pressed="false">EMOM</button></div>';
       }
       h += '<div class="hc-grid">' + FIELDS[type].map(function (f) {
         return '<div class="' + (f[3] || '') + '"><label class="hc-lb" for="hc_' + f[0] + '">' + f[1] + '</label><div class="hc-in">' +
@@ -278,14 +298,14 @@
       h += '<label class="hc-lb" for="hc_intensity">Intensité</label><select id="hc_intensity" data-k="intensity">' +
         list.map(function (o) { return '<option' + (o === v.intensity ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>';
       $('hcFields').innerHTML = h;
-      [].forEach.call(ov.querySelectorAll('.hc-types button'), function (b) { b.classList.toggle('on', b.getAttribute('data-t') === type); });
+      [].forEach.call(ov.querySelectorAll('.hc-types button'), function (b) { var on = b.getAttribute('data-t') === type; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
       update();
     }
     function current() { readFields(); return formToSpec(type, vals[type], type === 'int' ? presetName : null); }
     function update() {
       var r = current();
       var kept = r.spec && r.spec.preset ? r.spec.preset : null;
-      [].forEach.call(ov.querySelectorAll('.hc-chip'), function (b) { b.classList.toggle('on', b.getAttribute('data-p') === kept); });
+      [].forEach.call(ov.querySelectorAll('.hc-chip'), function (b) { var on = b.getAttribute('data-p') === kept; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
       if (r.spec) {
         $('hcDesc').textContent = describe(r.spec, machineName());
         var tot = totalSeconds(r.spec);
@@ -504,6 +524,8 @@
       var st = doc.createElement('style'); st.id = 'hcrCss'; st.textContent = RUN_CSS; doc.head.appendChild(st);
     }
     var tl = timeline(spec), idx = 0, phaseStart = Date.now();
+    var prevFocus = doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : null;
+    function focusEl(x) { try { if (x && x.focus) x.focus(); } catch (e) {} }
     var paused = false, pausedAt = 0, pausedWork = 0, workStart = tl[0].kind === 'go' ? null : phaseStart;
     var ended = false, finished = false, timer = null, lock = null, audio = null, asking = false, askWasPaused = false, lastIdx = -1;
 
@@ -534,7 +556,7 @@
     container.innerHTML = '<div class="hcr" role="dialog" aria-modal="true" aria-label="Chrono du bloc cardio">' +
       '<div class="hcr-top"><span class="hcr-mach">' + esc(opts.machineName || 'Cardio') + '</span><span class="hcr-head"></span></div>' +
       '<div class="hcr-bars" aria-hidden="true"></div>' +
-      '<div class="hcr-box" aria-live="polite"><div class="hcr-word"></div><div class="hcr-time" role="timer"></div><div class="hcr-sub"></div>' +
+      '<div class="hcr-box"><div class="hcr-word" aria-live="polite"></div><div class="hcr-time" role="timer"></div><div class="hcr-sub"></div>' +
       '<button type="button" class="hcr-done" data-a="done">Série faite</button></div>' +
       '<div class="hcr-next"></div>' +
       '<div class="hcr-btns"><button type="button" data-a="pause">Pause</button><button type="button" data-a="skip">Passer</button></div>' +
@@ -609,6 +631,7 @@
       stopTimers();
       try { if (audio && audio.close) audio.close().catch(noop); } catch (e) {}
       container.innerHTML = '';
+      if (prevFocus && prevFocus !== doc.body && doc.contains(prevFocus) && !container.contains(prevFocus)) focusEl(prevFocus);
     }
     function finish(endT, stop) {
       finished = true;
@@ -641,6 +664,7 @@
         cleanup();
         if (opts.onDone) opts.onDone(res);
       });
+      focusEl(container.querySelector('[data-a=next]'));
     }
     function onVis() {
       if (doc.visibilityState === 'visible') { wake(); tick(); }
@@ -653,6 +677,7 @@
         if (a === 'stopno') {
           asking = false; root0.classList.remove('asking');
           if (!askWasPaused) togglePause();
+          focusEl(el.pause);
         } else if (a === 'stopyes') {
           asking = false;
           var p = progress(spec, tl, idx, pausedAt - phaseStart);
@@ -671,11 +696,13 @@
       if (!paused) togglePause();
       if (finished || ended) return;
       asking = true; root0.classList.add('asking');
+      focusEl(q('[data-a=stopyes]'));
     }
     doc.addEventListener('visibilitychange', onVis);
     wake();
     timer = setInterval(tick, 200);
     render(phaseStart);
+    focusEl(el.pause);
     return { stop: cleanup, tick: tick, ask: ask };
   }
 

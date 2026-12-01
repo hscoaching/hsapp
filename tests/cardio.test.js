@@ -82,3 +82,38 @@ test('legacyFields', () => {
   assert.deepEqual(C.legacyFields(dist), { sets: 4, reps: '500 m' });
   assert.deepEqual(C.legacyFields(cal), { sets: 5, reps: '15 calories' });
 });
+test('validate caps (bloc démesuré refusé)', () => {
+  const w = (base, k, v) => C.validate(Object.assign({}, base, { [k]: v }));
+  // limites incluses
+  assert.equal(w(sprint, 'work_s', 3600), null);
+  assert.equal(w(sprint, 'rest_s', 3600), null);
+  assert.equal(w(sprint, 'reps', 100), null);
+  assert.equal(w(sprint, 'sets', 20), null);
+  assert.equal(w(sprint, 'set_rest_s', 3600), null);
+  assert.equal(w(cont, 'duration_s', 14400), null);
+  assert.equal(w(dist, 'distance_m', 50000), null);
+  assert.equal(w(dist, 'sets', 20), null);
+  assert.equal(w(dist, 'rest_s', 3600), null);
+  assert.equal(w(cal, 'calories', 2000), null);
+  assert.equal(w(cal, 'sets', 20), null);
+  assert.equal(w(cal, 'rest_s', 3600), null);
+  // au-delà : message en français
+  assert.equal(w(sprint, 'work_s', 3601), 'Le temps d\'effort ne peut pas dépasser 1 h.');
+  assert.equal(w(sprint, 'rest_s', 3601), 'Le temps de récup ne peut pas dépasser 1 h.');
+  assert.equal(w(sprint, 'reps', 100000), 'Le nombre de répétitions ne peut pas dépasser 100.');
+  assert.equal(w(sprint, 'sets', 21), 'Le nombre de séries ne peut pas dépasser 20.');
+  assert.equal(w(sprint, 'set_rest_s', 3601), 'La récup entre les séries ne peut pas dépasser 1 h.');
+  assert.equal(w(cont, 'duration_s', 14401), 'La durée ne peut pas dépasser 4 h.');
+  assert.equal(w(dist, 'distance_m', 50001), 'La distance ne peut pas dépasser 50 km (50 000 m).');
+  assert.equal(w(dist, 'sets', 21), 'Le nombre de séries ne peut pas dépasser 20.');
+  assert.equal(w(dist, 'rest_s', 3601), 'Le temps de récup ne peut pas dépasser 1 h.');
+  assert.equal(w(cal, 'calories', 2001), 'Le nombre de calories ne peut pas dépasser 2000.');
+  assert.equal(w(cal, 'sets', 21), 'Le nombre de séries ne peut pas dépasser 20.');
+  assert.equal(w(cal, 'rest_s', 3601), 'Le temps de récup ne peut pas dépasser 1 h.');
+  // les plafonds passent après les contrôles de type (une valeur non entière reste signalée comme telle)
+  assert.match(w(sprint, 'reps', 'abc'), /nombre entier/);
+  // le plus gros bloc autorisé reste une chronologie raisonnable
+  const big = { type: 'int', work_s: 3600, rest_s: 3600, reps: 100, sets: 20, set_rest_s: 3600 };
+  assert.equal(C.validate(big), null);
+  assert.ok(C.timeline(big).length < 5000);
+});

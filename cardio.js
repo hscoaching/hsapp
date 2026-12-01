@@ -402,7 +402,8 @@
   }
   function endField(spec) {
     if (spec.type === 'cont') return null;
-    return spec.type === 'dist' ? 'Temps total (min)' : 'Calories sur ton meilleur sprint';
+    if (spec.type === 'dist') return 'Temps total (min)';
+    return 'Calories sur ton meilleur ' + (spec.type === 'int' ? effWord(spec) : 'sprint');
   }
   function parseValue(v) {
     var n = parseNum(v);
@@ -442,7 +443,7 @@
     if (res.total != null && res.done != null) parts.push(res.done + '/' + res.total + ' ' + unitWord(spec, res.total));
     if (res.stopped) parts.push('arrêté');
     if (res.feel) parts.push(res.feel);
-    if (v != null && spec.type === 'int') parts.push('meilleur sprint ' + String(v).replace('.', ',') + ' cal');
+    if (v != null && spec.type === 'int') parts.push('meilleur ' + effWord(spec) + ' ' + String(v).replace('.', ',') + ' cal');
     if (v != null && spec.type === 'dist') parts.push('temps total ' + String(v).replace('.', ',') + ' min');
     return {
       sec: Math.max(1, Math.round(res.elapsed_s || 0)),
@@ -487,7 +488,15 @@
 
   function noop() {}
 
-  /* opts : {machineName, onDone(result:{elapsed_s, value, feel}), onQuit()}. Le conteneur est vidé à la fin. */
+  /* runBlock(container, spec, opts)
+     opts : {machineName, onDone(result), onQuit()}.
+     result : {elapsed_s:number, value:number|null, feel:"Facile"|"Dur"|"À fond"|null,
+               done:number, total:number, stopped:boolean}
+       done/total : efforts (int) ou séries (dist/cal) faits / prévus ; minutes entières pour cont.
+       stopped : true si le bloc a été arrêté par « J'arrête là » (ou ask()) avant la fin.
+     onQuit : arrêt confirmé sans rien de fait (rien à enregistrer).
+     Renvoie {stop(), tick(), ask()} : stop() coupe tout sans rappel ; ask() ouvre « Arrêter le bloc ici ? »
+     (comme le bouton, utilisé pour le geste retour). Le conteneur est vidé à la fin. */
   function runBlock(container, spec, opts) {
     opts = opts || {};
     var doc = container.ownerDocument || root.document, win = doc.defaultView || root, nav = win.navigator || {};
@@ -654,18 +663,20 @@
       }
       if (a === 'pause') return togglePause();
       if (a === 'skip' || a === 'done') return next();
-      if (a === 'quit') {
-        askWasPaused = paused;
-        if (!paused) togglePause();
-        if (finished || ended) return;
-        asking = true; root0.classList.add('asking');
-      }
+      if (a === 'quit') ask();
     });
+    function ask() {
+      if (ended || finished || asking) return;
+      askWasPaused = paused;
+      if (!paused) togglePause();
+      if (finished || ended) return;
+      asking = true; root0.classList.add('asking');
+    }
     doc.addEventListener('visibilitychange', onVis);
     wake();
     timer = setInterval(tick, 200);
     render(phaseStart);
-    return { stop: cleanup, tick: tick };
+    return { stop: cleanup, tick: tick, ask: ask };
   }
 
   var api = {

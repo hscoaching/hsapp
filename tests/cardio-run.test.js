@@ -114,6 +114,7 @@ test('endField: label of the optional number on the end screen', () => {
   assert.equal(C.endField(cal), 'Calories sur ton meilleur sprint');
   assert.equal(C.endField(dist), 'Temps total (min)');
   assert.equal(C.endField(cont), null);
+  assert.equal(C.endField(emom), 'Calories sur ton meilleur effort');
 });
 
 test('parseValue', () => {
@@ -135,6 +136,7 @@ test('logPlan: what the session logs for a finished or stopped block', () => {
   assert.deepEqual(C.logPlan(cont, { elapsed_s: 0, value: null, feel: null }), { sec: 1, reps: null, note: null });
   assert.equal(C.logPlan(cal, { elapsed_s: 400, value: 17.6, feel: null }).reps, 18);
   assert.equal(C.logPlan(emom, { elapsed_s: 600, done: 10, total: 10 }).note, '10/10 efforts');
+  assert.equal(C.logPlan(emom, { elapsed_s: 600, value: 14, done: 10, total: 10 }).note, '10/10 efforts · meilleur effort 14 cal');
 });
 
 test('progress: efforts / sets completed vs planned at phase idx', () => {

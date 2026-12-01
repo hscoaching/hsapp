@@ -126,12 +126,42 @@ test('parseValue', () => {
   assert.equal(C.parseValue('0'), null);
 });
 
-test('logPlan: what the session logs for a finished block', () => {
-  assert.deepEqual(C.logPlan(cal, { elapsed_s: 400, value: 17, feel: 'Dur' }), { sec: 400, reps: 17, note: 'Bloc cardio : Dur' });
-  assert.deepEqual(C.logPlan(sprint, { elapsed_s: 552, value: 18, feel: 'À fond' }), { sec: 552, reps: null, note: 'Bloc cardio : À fond · meilleur sprint 18 cal' });
-  assert.deepEqual(C.logPlan(dist, { elapsed_s: 900, value: 8.5, feel: null }), { sec: 900, reps: null, note: 'Bloc cardio : temps total 8,5 min' });
+test('logPlan: what the session logs for a finished or stopped block', () => {
+  assert.deepEqual(C.logPlan(cal, { elapsed_s: 400, value: 17, feel: 'Dur', done: 5, total: 5, stopped: false }), { sec: 400, reps: 17, note: '5/5 séries · Dur' });
+  assert.deepEqual(C.logPlan(sprint, { elapsed_s: 552, value: 18, feel: 'À fond', done: 12, total: 12, stopped: false }), { sec: 552, reps: null, note: '12/12 sprints · À fond · meilleur sprint 18 cal' });
+  assert.deepEqual(C.logPlan(sprint, { elapsed_s: 150, value: null, feel: 'Dur', done: 4, total: 12, stopped: true }), { sec: 150, reps: null, note: '4/12 sprints · arrêté · Dur' });
+  assert.deepEqual(C.logPlan(dist, { elapsed_s: 900, value: 8.5, feel: null, done: 2, total: 4, stopped: true }), { sec: 900, reps: null, note: '2/4 séries · arrêté · temps total 8,5 min' });
+  assert.deepEqual(C.logPlan(cont, { elapsed_s: 730, value: null, feel: null, done: 12, total: 20, stopped: true }), { sec: 730, reps: null, note: '12/20 min · arrêté' });
   assert.deepEqual(C.logPlan(cont, { elapsed_s: 0, value: null, feel: null }), { sec: 1, reps: null, note: null });
   assert.equal(C.logPlan(cal, { elapsed_s: 400, value: 17.6, feel: null }).reps, 18);
+  assert.equal(C.logPlan(emom, { elapsed_s: 600, done: 10, total: 10 }).note, '10/10 efforts');
+});
+
+test('progress: efforts / sets completed vs planned at phase idx', () => {
+  const tl = C.timeline(sprint); // go, eff1, rec, eff2, ...
+  assert.deepEqual(C.progress(sprint, tl, 0, 0), { done: 0, total: 12 });
+  assert.deepEqual(C.progress(sprint, tl, 1, 5000), { done: 0, total: 12 }); // effort in progress does not count
+  assert.deepEqual(C.progress(sprint, tl, 2, 0), { done: 1, total: 12 });
+  const iBig = tl.findIndex(s => s.kind === 'big');
+  assert.deepEqual(C.progress(sprint, tl, iBig, 0), { done: 6, total: 12 });
+  assert.deepEqual(C.progress(sprint, tl, tl.length, 0), { done: 12, total: 12 });
+  const td = C.timeline(dist);
+  assert.deepEqual(C.progress(dist, td, 0, 99999), { done: 0, total: 4 });
+  assert.deepEqual(C.progress(dist, td, 1, 0), { done: 1, total: 4 });
+  assert.deepEqual(C.progress(dist, td, 4, 0), { done: 2, total: 4 });
+  const tc = C.timeline(cont);
+  assert.deepEqual(C.progress(cont, tc, 0, 9000), { done: 0, total: 20 });
+  assert.deepEqual(C.progress(cont, tc, 1, 12 * 60000 + 59000), { done: 12, total: 20 });
+  assert.deepEqual(C.progress(cont, tc, 1, 99 * 60000), { done: 20, total: 20 });
+  assert.deepEqual(C.progress(cont, tc, tc.length, 0), { done: 20, total: 20 });
+});
+
+test('progressText', () => {
+  assert.equal(C.progressText(sprint, { done: 4, total: 12 }), '4 sprints sur 12');
+  assert.equal(C.progressText(sprint, { done: 1, total: 12 }), '1 sprint sur 12');
+  assert.equal(C.progressText(dist, { done: 2, total: 4 }), '2 séries sur 4');
+  assert.equal(C.progressText(cont, { done: 12, total: 20 }), '12 min sur 20');
+  assert.equal(C.progressText(emom, { done: 3, total: 10 }), '3 efforts sur 10');
 });
 
 test('cardio.js still loads in Node without a DOM and exports runBlock', () => {

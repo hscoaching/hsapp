@@ -408,17 +408,46 @@
     var n = parseNum(v);
     return n != null && isFinite(n) && n > 0 ? n : null;
   }
-  /* Ce que la séance enregistre pour un bloc terminé : une série (sec, reps) + une ligne de note éventuelle. */
+  /* Fait / prévu à la phase idx (phaseElapsedMs = temps passé dans cette phase) :
+     efforts (int) ou séries (dist/cal) terminés ; minutes entières pour cont. */
+  function progress(spec, tl, idx, phaseElapsedMs) {
+    if (spec.type === 'cont') {
+      var tot = Math.floor(spec.duration_s / 60);
+      if (idx >= tl.length) return { done: tot, total: tot };
+      var s = tl[idx];
+      return { done: s && s.kind === 'eff' ? Math.min(tot, Math.floor(Math.max(0, phaseElapsedMs || 0) / 60000)) : 0, total: tot };
+    }
+    var done = 0, total = 0;
+    for (var i = 0; i < tl.length; i++) {
+      if (tl[i].kind !== 'eff' && tl[i].kind !== 'manual') continue;
+      total++;
+      if (i < idx) done++;
+    }
+    return { done: done, total: total };
+  }
+  function unitWord(spec, n) {
+    if (spec.type === 'cont') return 'min';
+    var w = spec.type === 'int' ? effWord(spec) : 'série';
+    return n > 1 ? w + 's' : w;
+  }
+  /* « 4 sprints sur 12 », « 2 séries sur 4 », « 12 min sur 20 » */
+  function progressText(spec, p) {
+    return p.done + ' ' + unitWord(spec, p.done) + ' sur ' + p.total;
+  }
+  /* Ce que la séance enregistre pour un bloc fini ou arrêté : une série (sec, reps) + une ligne de note
+     « 4/12 sprints · arrêté · Dur · meilleur sprint 18 cal ». */
   function logPlan(spec, res) {
     res = res || {};
     var v = res.value != null && res.value > 0 ? res.value : null, parts = [];
+    if (res.total != null && res.done != null) parts.push(res.done + '/' + res.total + ' ' + unitWord(spec, res.total));
+    if (res.stopped) parts.push('arrêté');
     if (res.feel) parts.push(res.feel);
     if (v != null && spec.type === 'int') parts.push('meilleur sprint ' + String(v).replace('.', ',') + ' cal');
     if (v != null && spec.type === 'dist') parts.push('temps total ' + String(v).replace('.', ',') + ' min');
     return {
       sec: Math.max(1, Math.round(res.elapsed_s || 0)),
       reps: spec.type === 'cal' && v != null ? Math.round(v) : null,
-      note: parts.length ? 'Bloc cardio : ' + parts.join(' · ') : null
+      note: parts.length ? parts.join(' · ') : null
     };
   }
 
@@ -444,6 +473,9 @@
     '.hcr-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}' +
     '.hcr button{-webkit-tap-highlight-color:transparent}' +
     '.hcr-btns button,.hcr-feel button{min-height:58px;background:0 0;color:var(--ink,#f5f5f5);border:1px solid var(--ink,#f5f5f5);border-radius:0;font:inherit;font-weight:700;font-size:15px;letter-spacing:.1em;text-transform:uppercase;cursor:pointer}' +
+    '.hcr-ask{display:none;border:1px solid var(--ink,#f5f5f5);padding:16px;text-align:center}.hcr.asking .hcr-ask{display:block}.hcr.asking .hcr-btns,.hcr.asking .hcr-quit{display:none}' +
+    '.hcr-ask p{font-family:Cinzel,serif;text-transform:uppercase;font-size:20px;letter-spacing:.04em;margin:0 0 14px}.hcr-ask div{display:grid;grid-template-columns:1fr 1fr;gap:10px}' +
+    '.hcr-ask button{min-height:56px;background:0 0;color:var(--ink,#f5f5f5);border:1px solid var(--ink,#f5f5f5);border-radius:0;font:inherit;font-weight:700;font-size:14px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}.hcr-ask button[data-a=stopyes]{background:var(--ink,#f5f5f5);color:var(--bg,#0b0b0c)}' +
     '.hcr-quit{align-self:center;background:0 0;border:0;color:var(--ink-muted,#9a9a9e);min-height:44px;padding:0 18px;font:inherit;font-size:14px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}' +
     '.hcr-end{justify-content:center}.hcr-end h2{font-family:Cinzel,serif;text-transform:uppercase;font-size:34px;letter-spacing:.04em;line-height:1.05;margin:0}' +
     '.hcr-sum{color:var(--ink-muted,#9a9a9e);font-size:16px;font-variant-numeric:tabular-nums}' +
@@ -464,7 +496,7 @@
     }
     var tl = timeline(spec), idx = 0, phaseStart = Date.now();
     var paused = false, pausedAt = 0, pausedWork = 0, workStart = tl[0].kind === 'go' ? null : phaseStart;
-    var ended = false, finished = false, timer = null, lock = null, audio = null, quitTimer = null, lastIdx = -1;
+    var ended = false, finished = false, timer = null, lock = null, audio = null, asking = false, askWasPaused = false, lastIdx = -1;
 
     try { var AC = win.AudioContext || win.webkitAudioContext; if (AC) audio = new AC(); } catch (e) { audio = null; }
     function beep() {
@@ -497,9 +529,11 @@
       '<button type="button" class="hcr-done" data-a="done">Série faite</button></div>' +
       '<div class="hcr-next"></div>' +
       '<div class="hcr-btns"><button type="button" data-a="pause">Pause</button><button type="button" data-a="skip">Passer</button></div>' +
-      '<button type="button" class="hcr-quit" data-a="quit">Quitter</button></div>';
+      '<div class="hcr-ask" role="alertdialog" aria-label="Arrêter le bloc ici ?"><p>Arrêter le bloc ici ?</p><div>' +
+      '<button type="button" data-a="stopyes">Oui, j\'arrête</button><button type="button" data-a="stopno">Continuer</button></div></div>' +
+      '<button type="button" class="hcr-quit" data-a="quit">J\'arrête là</button></div>';
     var q = function (s) { return container.querySelector(s); };
-    var el = { head: q('.hcr-head'), bars: q('.hcr-bars'), box: q('.hcr-box'), word: q('.hcr-word'), time: q('.hcr-time'), sub: q('.hcr-sub'), next: q('.hcr-next'), pause: q('[data-a=pause]'), quit: q('[data-a=quit]') };
+    var root0 = q('.hcr'), el = { head: q('.hcr-head'), bars: q('.hcr-bars'), box: q('.hcr-box'), word: q('.hcr-word'), time: q('.hcr-time'), sub: q('.hcr-sub'), next: q('.hcr-next'), pause: q('[data-a=pause]'), quit: q('[data-a=quit]') };
 
     function render(now) {
       if (ended || finished) return;
@@ -558,7 +592,6 @@
     }
     function stopTimers() {
       if (timer) { clearInterval(timer); timer = null; }
-      if (quitTimer) { clearTimeout(quitTimer); quitTimer = null; }
       doc.removeEventListener('visibilitychange', onVis);
       unwake();
     }
@@ -568,13 +601,16 @@
       try { if (audio && audio.close) audio.close().catch(noop); } catch (e) {}
       container.innerHTML = '';
     }
-    function finish(endT) {
+    function finish(endT, stop) {
       finished = true;
       stopTimers();
       var elapsed = workStart === null ? 0 : Math.max(0, Math.round((endT - workStart - pausedWork) / 1000));
       var label = endField(spec), feel = null;
+      var prog = stop ? stop : progress(spec, tl, tl.length, 0), stopped = !!stop;
       container.innerHTML = '<div class="hcr hcr-end" role="dialog" aria-modal="true" aria-labelledby="hcrEndT">' +
-        '<div><h2 id="hcrEndT">Bloc terminé</h2><div class="hcr-sum">' + esc(opts.machineName || '') + (opts.machineName ? ' · ' : '') + 'Durée ' + clock(elapsed * 1000, true) + '</div></div>' +
+        '<div><h2 id="hcrEndT">' + (stopped ? 'Bloc arrêté' : 'Bloc terminé') + '</h2>' +
+        (stopped ? '<div class="hcr-sum hcr-prog">' + progressText(spec, prog) + '</div>' : '') +
+        '<div class="hcr-sum">' + esc(opts.machineName || '') + (opts.machineName ? ' · ' : '') + 'Durée ' + clock(elapsed * 1000, true) + '</div></div>' +
         (label ? '<div><label class="hcr-lb" for="hcrVal">' + label + ' <span style="text-transform:none;letter-spacing:0;font-weight:400">(facultatif)</span></label>' +
           '<input id="hcrVal" type="text" inputmode="decimal" autocomplete="off"></div>' : '') +
         '<div><span class="hcr-lb">Ressenti</span><div class="hcr-feel">' +
@@ -592,7 +628,7 @@
       container.querySelector('[data-a=next]').addEventListener('click', function () {
         if (ended) return;
         var inp = container.querySelector('#hcrVal');
-        var res = { elapsed_s: elapsed, value: inp ? parseValue(inp.value) : null, feel: feel };
+        var res = { elapsed_s: elapsed, value: inp ? parseValue(inp.value) : null, feel: feel, done: prog.done, total: prog.total, stopped: stopped };
         cleanup();
         if (opts.onDone) opts.onDone(res);
       });
@@ -604,12 +640,25 @@
       if (ended || finished) return;
       var b = e.target.closest ? e.target.closest('button') : null;
       var a = b && b.getAttribute('data-a');
+      if (asking) {
+        if (a === 'stopno') {
+          asking = false; root0.classList.remove('asking');
+          if (!askWasPaused) togglePause();
+        } else if (a === 'stopyes') {
+          asking = false;
+          var p = progress(spec, tl, idx, pausedAt - phaseStart);
+          if (p.done > 0) return finish(pausedAt, p);
+          cleanup(); if (opts.onQuit) opts.onQuit();
+        }
+        return;
+      }
       if (a === 'pause') return togglePause();
       if (a === 'skip' || a === 'done') return next();
       if (a === 'quit') {
-        if (quitTimer) { cleanup(); if (opts.onQuit) opts.onQuit(); return; }
-        el.quit.textContent = 'Toucher encore pour quitter (rien ne sera enregistré)';
-        quitTimer = setTimeout(function () { quitTimer = null; if (!ended) el.quit.textContent = 'Quitter'; }, 3000);
+        askWasPaused = paused;
+        if (!paused) togglePause();
+        if (finished || ended) return;
+        asking = true; root0.classList.add('asking');
       }
     });
     doc.addEventListener('visibilitychange', onVis);
@@ -623,7 +672,7 @@
     validate: validate, describe: describe, totalSeconds: totalSeconds, timeline: timeline, preset: preset, legacyFields: legacyFields,
     formatDuration: fmtDur, formToSpec: formToSpec, specToForm: specToForm, presetMatches: presetMatches, machineList: machineList, openForm: openForm,
     advance: advance, remainingMs: remainingMs, clock: clock, upNext: upNext, view: view, segments: segments,
-    endField: endField, parseValue: parseValue, logPlan: logPlan, runBlock: runBlock
+    endField: endField, parseValue: parseValue, progress: progress, progressText: progressText, logPlan: logPlan, runBlock: runBlock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.HSCardio = api;
 })(this);

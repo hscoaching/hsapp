@@ -132,9 +132,12 @@ phrase et un bouton « Démarrer ». Il ouvre l'écran chrono validé en maquett
   puis la récup se chronomètre seule.
 - Bip court et vibration (si le téléphone le permet) à chaque changement ;
   l'écran reste allumé pendant le bloc (Wake Lock si disponible).
+- Arrêt en cours de bloc : bouton « J'arrête là » avec confirmation. Si au moins un effort est fait, écran « Bloc arrêté » (« 4 sprints sur 12 »), le résultat partiel est enregistré avec « arrêté ». Rien de fait : rien n'est enregistré (demande d'Hugo du 2026-12-01).
 - Fin du bloc : valeur facultative + ressenti en un clic, puis « Bloc suivant ».
 
 ### Affichage ailleurs
+
+Les comptes rendus affichent aussi le résultat : « Air bike : 12/12 sprints · 3 min 50 s · Dur » ou « 4/12 sprints · arrêté · Dur ».
 
 Exports PDF/texte, fiche client côté coach, rapport de séance : afficher la
 phrase du bloc (« Air bike : 2 séries de 6 × 6 s, 24 s de récup, 4 min entre

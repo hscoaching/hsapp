@@ -35,3 +35,13 @@ test('programmes.html: addProgramExerciseFor takes a cardio param and callers pa
   assert.ok(calls.length >= 3);
   for (const c of calls) assert.ok(/cardio/.test(c[0]), 'call lacks cardio: ' + c[0]);
 });
+test('programmes.html: guest add/update reach a _cardio RPC when the item has cardio', () => {
+  const s = fs.readFileSync(path.join(root, 'programmes.html'), 'utf8');
+  assert.match(s, /rpc\(\s*\w+\?"guest_add_program_exercise_cardio":"guest_add_program_exercise_ext"|cd\?rpc\("guest_add_program_exercise_cardio"/);
+  assert.ok(s.includes('guest_add_program_exercise_cardio'), 'no guest add cardio RPC');
+  const upd = [...s.matchAll(/"guest_update_program_exercise_cardio"/g)];
+  assert.ok(upd.length >= 1, 'no guest update cardio RPC');
+  assert.ok(/guest_update_program_exercise_cardio[^;]{0,600}p_cardio:/.test(s), 'update lacks p_cardio');
+  // each cardio RPC call carries p_cardio
+  for (const m of s.matchAll(/rpc\("guest_(add|update)_program_exercise_cardio",\{[^}]*\}/g)) assert.ok(m[0].includes('p_cardio:'), 'lacks p_cardio');
+});

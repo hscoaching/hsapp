@@ -679,11 +679,60 @@
     return { stop: cleanup, tick: tick, ask: ask };
   }
 
+  /* ---------- Affichage dans les exports, fiches et comptes rendus ---------- */
+
+  /* Phrase d'une ligne de programme, ou null si la ligne est un exercice normal. */
+  function describeRow(row, machineName) {
+    return row && row.cardio ? describe(row.cardio, machineName) : null;
+  }
+
+  /* Résultat enregistré d'un bloc (une série : duration_seconds, reps = calories pour le type cal). */
+  function resultText(set, spec) {
+    var sec = set && set.duration_seconds ? Math.round(Number(set.duration_seconds)) : 0;
+    if (!(sec > 0)) return '';
+    var t = fmtDur(sec);
+    if (spec && spec.type === 'cal' && set.reps > 0) t += ' · ' + set.reps + ' cal';
+    return t;
+  }
+
+  function cardioByExercise(rows) {
+    var out = {};
+    (rows || []).forEach(function (r) {
+      if (r && r.cardio && out[r.exercise_id] == null) out[r.exercise_id] = r.cardio;
+    });
+    return out;
+  }
+
+  /* Quels exercices d'un programme sont des blocs cardio : un seul select par programme, gardé en mémoire. */
+  var mapCache = {};
+  function _resetCardioCache() { mapCache = {}; }
+  function loadCardioMap(req, programId) {
+    if (!programId) return Promise.resolve({});
+    if (mapCache[programId]) return mapCache[programId];
+    var p = Promise.resolve().then(function () {
+      return req('/rest/v1/program_exercises?select=exercise_id,cardio&program_id=eq.' + encodeURIComponent(programId) + '&cardio=not.is.null');
+    }).then(cardioByExercise).catch(function () { delete mapCache[programId]; return {}; });
+    mapCache[programId] = p;
+    return p;
+  }
+
+  /* Une carte par programme des séances données : { programId: { exerciseId: spec } }. */
+  function loadCardioMaps(req, sessions) {
+    var ids = [];
+    (sessions || []).forEach(function (s) { if (s && s.program_id && ids.indexOf(s.program_id) < 0) ids.push(s.program_id); });
+    return Promise.all(ids.map(function (id) { return loadCardioMap(req, id); })).then(function (maps) {
+      var out = {};
+      ids.forEach(function (id, i) { out[id] = maps[i]; });
+      return out;
+    });
+  }
+
   var api = {
     validate: validate, describe: describe, totalSeconds: totalSeconds, timeline: timeline, preset: preset, legacyFields: legacyFields,
     formatDuration: fmtDur, formToSpec: formToSpec, specToForm: specToForm, presetMatches: presetMatches, machineList: machineList, openForm: openForm,
     advance: advance, remainingMs: remainingMs, clock: clock, upNext: upNext, view: view, segments: segments,
-    endField: endField, parseValue: parseValue, progress: progress, progressText: progressText, logPlan: logPlan, runBlock: runBlock
+    endField: endField, parseValue: parseValue, progress: progress, progressText: progressText, logPlan: logPlan, runBlock: runBlock,
+    describeRow: describeRow, resultText: resultText, cardioByExercise: cardioByExercise, loadCardioMap: loadCardioMap, loadCardioMaps: loadCardioMaps, _resetCardioCache: _resetCardioCache
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.HSCardio = api;
 })(this);

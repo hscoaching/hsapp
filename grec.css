@@ -71,7 +71,10 @@ footer::before{margin-bottom:22px;}
   .navrow a{flex:1 1 0 !important; min-width:0; height:var(--nav-h); display:flex; align-items:center; justify-content:center; text-align:center; padding:0 2px !important; border:0 !important; border-top:2px solid transparent !important; background:transparent !important; color:var(--ink-muted) !important; font-size:9.5px !important; letter-spacing:.07em !important; white-space:normal; line-height:1.2;}
   .navrow a.active{color:var(--ink) !important; border-top-color:var(--ink) !important; background:#16171a !important;}
   .navrow a .nav-dot,.nav-dot{top:10px; right:calc(50% - 44px);}
-  body{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px)) !important;}
+  /* bas de page libre sous la barre : hauteur de la barre + zone du geste iPhone + marge. Bloc après le contenu plutôt que
+     padding du body : avec html,body{height:100%} le contenu déborde du body et son padding ne réservait rien (liens légaux cachés) */
+  body{padding-bottom:0 !important;}
+  body::after{content:''; display:block; height:calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 20px); pointer-events:none;}
   .install-banner{bottom:calc(var(--nav-h) + 10px + env(safe-area-inset-bottom,0px)) !important;}
   .toast{bottom:calc(var(--nav-h) + 20px + env(safe-area-inset-bottom,0px)) !important;}
   .session-bar{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px)) !important;}
